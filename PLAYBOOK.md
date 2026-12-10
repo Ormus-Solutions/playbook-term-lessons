@@ -105,7 +105,8 @@ python3 src/term_lessons.py --config ~/.config/term-lessons.toml send NAME
 ```
 
 If it says `401 Unauthorized`, run the same line once more: a second try worked for the author. It
-looks at the tablet first, so it never sends a sheet twice. If it says `missing token`, do part 2.
+looks in `/Terms` first and sends nothing when the sheet is there. If the person moved the sheet to
+another folder, it does not see it, and sends a second copy. If it says `missing token`, do part 2.
 
 Verify: `rmapi -ni ls /Terms`
 Expected: a line that ends with NAME. Then the person syncs the tablet and opens it.
@@ -151,7 +152,7 @@ Expected: no error. Then swipe right from the first page: a term shows.
 | Terms from a page, pages of a sheet | config, keys `terms_per_page`, `terms_per_sheet` | `terms_per_page = 4` |
 | The tablet folder | config, key `tablet_folder` | `tablet_folder = "/Learning"` |
 | The way it teaches | `src/prompt.txt` | "Write for a nurse who learns statistics." |
-| A new section | `SECTIONS` and `TEXTS` in `src/term_lessons.py`, and a line in `src/prompt.txt` | `"confused": "Do not confuse it with."` |
+| A new section | the comment above `SECTIONS` in `src/term_lessons.py` names the four places | `"confused": "Do not confuse it with."` |
 | The page size | `@page` in `src/sheet.html` | `size: A5;` |
 | The phone | `src/terms.owl` | show `term.eli5` in place of `term.picture` |
 
@@ -162,7 +163,7 @@ the person's memory. If a version drops it, say so on the sheet.
 ## Done when
 
 - `./check.sh` prints `check: ok`.
-- `~/term-lessons/NAME.pdf` opens, with one term a page, and the person has read the lessons.
+- `~/term-lessons/NAME.pdf` opens, each term on a new page, and the person has read the lessons.
 - If they wanted the tablet: NAME is in `/Terms` on it.
 - If they wanted the phone: the face shows a term.
 

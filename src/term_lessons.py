@@ -19,7 +19,9 @@ does not prove that the lesson is right: read it with `show` before you print it
 from __future__ import annotations
 
 import argparse
+import contextlib
 import html
+import http.client
 import json
 import os
 import re
@@ -28,13 +30,18 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 from string import Template
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 Lesson = dict[str, Any]
 HERE = Path(__file__).resolve().parent
@@ -63,7 +70,9 @@ PAGE_BYTES = 5_000_000
 MODEL_SECONDS = 600
 
 # The sections of a lesson, in the order of the page. To add one of your own: a line here, its most
-# characters in TEXTS, and what it must say in prompt.txt. The lessons you have stay as they are.
+# characters in TEXTS, and what it must say in prompt.txt. The lessons you have stay as they are. The
+# demo's answer needs it too: add it to each lesson of examples/answer.json, then save what
+# examples/run.sh prints as examples/expected-output.txt.
 SECTIONS = {
     "explain": "What it is.",
     "uses": "Where you meet it.",
@@ -87,7 +96,7 @@ class PageText(HTMLParser):
 
     HIDDEN = frozenset({"script", "style", "noscript", "template", "svg", "head"})
     BLOCKS = frozenset({
-        "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt", "figcaption",
+        "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption",
         "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol",
         "p", "pre", "section", "table", "td", "th", "tr", "ul",
     })  # fmt: skip
@@ -96,12 +105,17 @@ class PageText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.hidden: list[str] = []
+        self.moved = False  # the page only sends a browser on to another page
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "meta" and (dict(attrs).get("http-equiv") or "").casefold() == "refresh":
+            self.moved = self.moved or "url=" in (dict(attrs).get("content") or "").casefold()
         if tag == "body":
             self.hidden.clear()  # a page may leave out </head>
         elif tag in self.HIDDEN:
             self.hidden.append(tag)
+        elif tag == "br":
+            self.parts.append(" ")  # a line break can stand inside a sentence
         elif tag in self.BLOCKS:
             self.parts.append("\n")
 
@@ -122,39 +136,46 @@ def text_of(source: str) -> str:
     parser = PageText()
     parser.feed(source)
     parser.close()
+    if parser.moved:
+        raise Problem("the page only leads to another page: open it in a browser and give that address")
     lines = (" ".join(line.split()) for line in "".join(parser.parts).split("\n"))
     return "\n".join(line for line in lines if line)
 
 
+def text_of_plain(source: str) -> str:
+    """The text of a plain-text source, one paragraph a line: a line break there ends no sentence."""
+    blocks = (" ".join(block.split()) for block in re.split(r"\n\s*\n", source.replace("\r\n", "\n")))
+    return "\n".join(block for block in blocks if block)
+
+
 def read_page(page: str) -> str:
     """The text of an https page or of a local file."""
-    scheme = urllib.parse.urlsplit(page).scheme
-    if scheme == "https":
-        request = urllib.request.Request(page, headers={"User-Agent": "term-lessons/0.1"})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as answer:
-                if urllib.parse.urlsplit(answer.geturl()).scheme != "https":
-                    raise Problem(f"{page} leads to a page that is not https")
-                kind = answer.headers.get_content_type()
-                if kind not in ("text/html", "application/xhtml+xml", "text/plain"):
-                    raise Problem(f"{page} is {kind}, not a page of text")
-                raw = answer.read(PAGE_BYTES + 1)
-                charset = answer.headers.get_content_charset() or "utf-8"
-        except (OSError, urllib.error.URLError) as error:
-            raise Problem(f"cannot read {page}: {error}") from error
-        if len(raw) > PAGE_BYTES:
-            raise Problem(f"{page} is larger than {PAGE_BYTES} bytes")
-        try:
-            source = raw.decode(charset, errors="replace")
-        except LookupError:
-            source = raw.decode("utf-8", errors="replace")
-        return source if kind == "text/plain" else text_of(source)
-    if scheme:
-        raise Problem(f"{page}: give an https address")
     try:
-        return text_of(Path(page).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as error:
+        scheme = urllib.parse.urlsplit(page).scheme
+        if not scheme:
+            return text_of(Path(page).read_text(encoding="utf-8"))
+        if scheme != "https":
+            raise Problem(f"{page}: give an https address")
+        # an address as a browser shows it may hold letters like "\u00f3"; a request may not
+        address = urllib.parse.quote(page, safe="%/:=&?~#+!$,;'@()*[]")
+        request = urllib.request.Request(address, headers={"User-Agent": "term-lessons/0.1"})
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            if urllib.parse.urlsplit(answer.geturl()).scheme != "https":
+                raise Problem(f"{page} leads to a page that is not https")
+            kind = answer.headers.get_content_type()
+            if kind not in ("text/html", "application/xhtml+xml", "text/plain"):
+                raise Problem(f"{page} is {kind}, not a page of text")
+            raw = answer.read(PAGE_BYTES + 1)
+            charset = answer.headers.get_content_charset() or "utf-8"
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise Problem(f"cannot read {page}: {error}") from error
+    if len(raw) > PAGE_BYTES:
+        raise Problem(f"{page} is larger than {PAGE_BYTES} bytes")
+    try:
+        source = raw.decode(charset, errors="replace")
+    except LookupError:
+        source = raw.decode("utf-8", errors="replace")
+    return text_of_plain(source) if kind == "text/plain" else text_of(source)
 
 
 # --- the check: plain code, no model
@@ -171,8 +192,15 @@ SAME = str.maketrans({
     "\N{ZERO WIDTH SPACE}": None,
 })  # fmt: skip
 NOTE_MARK = re.compile(r"\[(?:\d{1,3}|[a-z]|citation needed)\]")  # "[3]" on an encyclopedia page
-SENTENCE_END = re.compile(r"[.!?][\"')\]]*$")
-ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}/", re.IGNORECASE)
+SENTENCE_GAP = re.compile(r"[.!?][\"')\]]*( )(?=\S)")
+# A dot after one of these, or after a single letter ("i.e.", "U.S."), ends no sentence. A sentence
+# that does end so is joined with the next one: the check then asks for both, the safe side.
+SHORT = re.compile(
+    r"(?<!\w)(?:\w|vs|etc|approx|ca|cf|al|fig|no|nos|eq|sec|ch|vol|pp|ed|eds|dr|mr|mrs|ms|prof|st|jr|sr|inc|ltd|co|corp|dept|est)"
+    r"\.[\"')\]]*$",
+    re.IGNORECASE,
+)
+ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}\s*[/|]|\b(?:curl|wget)\s+\S+\.\S", re.IGNORECASE)
 
 
 def comparable(text: str) -> str:
@@ -181,33 +209,41 @@ def comparable(text: str) -> str:
 
 
 def names(term: str, text: str) -> bool:
-    """True when the text holds the words of the term in a row, whatever the case, the hyphens or a
-    plural ending."""
+    """True when the text holds the words of the term in a row, whatever the hyphens or a plural
+    ending. The case counts only for a term in capitals: "It" does not name "IT"."""
     words = [re.escape(word) for word in re.split(r"[\s-]+", comparable(term)) if word]
-    pattern = rf"(?<!\w){r'[\s-]+'.join(words)}(?:e?s)?(?!\w)"
-    return bool(words) and re.search(pattern, comparable(text), re.IGNORECASE) is not None
+    pattern = rf"(?<![\w-]){r'[\s-]+'.join(words)}(?:e?s)?(?![\w-])"
+    case = 0 if term.isupper() else re.IGNORECASE
+    return bool(words) and re.search(pattern, comparable(text), case) is not None
+
+
+def sentences(block: str) -> list[tuple[int, int]]:
+    """Where each sentence of a comparable block starts and ends. A sentence ends at a mark and a
+    space, when no lowercase letter follows and the mark is not the dot of a short form."""
+    found, start = [], 0
+    for gap in SENTENCE_GAP.finditer(block):
+        if not block[gap.end()].islower() and not SHORT.search(block, start, gap.start(1)):
+            found.append((start, gap.start(1)))
+            start = gap.end()
+    return [*found, (start, len(block))]
 
 
 def on_page(quote: str, page: str) -> bool:
-    """True when the quote is one or more whole sentences of one block of the page, word for word.
-    Whole, because a part of a sentence can drop a "not"."""
+    """True when the quote is one or more whole sentences of one block of the page, word for word;
+    only the mark at its end may be missing. Whole, because a part of a sentence can drop a "not".
+    Plain rules find the sentences, so a rare name that ends in a mark ("Yahoo! Mail") still cuts
+    one: read each lesson."""
     wanted = comparable(quote)
     if len(wanted) < SHORTEST_QUOTE:
         return False
     for block in map(comparable, page.split("\n")):
-        at = block.find(wanted)
-        while at != -1:
-            before, after = block[:at].rstrip(), block[at + len(wanted) :]
-            starts = not before or (bool(SENTENCE_END.search(before)) and not wanted[0].islower())
-            rest = after.lstrip(".!?\"')] ")
-            closed = SENTENCE_END.search(wanted) or after[:1] in tuple(".!?")
-            ends = not rest or (bool(closed) and after[:1] != "" and not rest[0].islower())
-            # "3.5" and "Node.js": a dot with no space after it ends no sentence
-            if ends and rest and not re.match(r"[.!?\"')\]]*\s", after):
-                ends = False
-            if starts and ends:
-                return True
-            at = block.find(wanted, at + 1)
+        spans = sentences(block)
+        ends = {end for _, end in spans}
+        for start, _ in spans:
+            if block.startswith(wanted, start):
+                stop = start + len(wanted)
+                if any(stop <= end and not block[stop:end].strip(".!?\"')]") for end in ends):
+                    return True
     return False
 
 
@@ -224,7 +260,7 @@ def why_not(lesson: Any, page: str) -> str:
             return f"{key} needs {fewest} to {most} items"
         if not all(isinstance(each, str) and 0 < len(each.strip()) <= longest for each in items):
             return f"an item of {key} is empty, too long or no text"
-    texts = [*(lesson[key] for key in TEXTS), *lesson["uses"], *lesson["quotes"]]
+    texts = [*(lesson[key] for key in TEXTS), *(each for key in LISTS for each in lesson[key])]
     if not all(" ".join(each.split()).isprintable() for each in texts):
         return "a text holds a character that does not print"
     if any(ADDRESS.search(each) for each in texts):
@@ -244,12 +280,15 @@ def why_not(lesson: Any, page: str) -> str:
 def prompt_for(page: str, known: list[str], settings: dict[str, Any]) -> str:
     about = "; ".join(settings["projects"])
     prompt = (HERE / "prompt.txt").read_text(encoding="utf-8")
-    return Template(prompt).substitute(
-        count=settings["terms_per_page"],
-        known=", ".join(known) or "none",
-        projects=f"\n  Set it in one of the person's projects: {about}" if about else "",
-        page=page[:PAGE_CHARS],
-    )
+    try:
+        return Template(prompt).substitute(
+            count=settings["terms_per_page"],
+            known=", ".join(known) or "none",
+            projects=f"\n  Set it in one of the person's projects: {about}" if about else "",
+            page=page[:PAGE_CHARS],
+        )
+    except (KeyError, ValueError) as error:
+        raise Problem(f"prompt.txt: write $$ for a dollar sign ({error})") from error
 
 
 def ask_model(prompt: str, command: list[str]) -> list[Any]:
@@ -258,7 +297,7 @@ def ask_model(prompt: str, command: list[str]) -> list[Any]:
     try:
         done = subprocess.run(
             command, check=False, input=prompt, capture_output=True, text=True, encoding="utf-8",
-            timeout=MODEL_SECONDS,
+            errors="replace", timeout=MODEL_SECONDS,
         )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Problem(f"the model command did not run: {error}") from error
@@ -298,17 +337,26 @@ def load(folder: Path) -> list[Lesson]:
     return lessons
 
 
+@contextlib.contextmanager
+def alone(folder: Path) -> Iterator[None]:
+    """One run at a time reads and writes the store; another one waits here. (Windows has no fcntl:
+    there, run one command at a time.)"""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".lock").open("w") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def write_whole(path: Path, text: str) -> None:
     """Write a file in one step: a stop in the middle leaves the old file, never half of a new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    half = path.with_name(f".{path.name}.{os.getpid()}")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(text)
-        os.replace(name, path)
-    except BaseException:
-        Path(name).unlink(missing_ok=True)
-        raise
+        half.write_text(text, encoding="utf-8")
+        os.replace(half, path)
+    finally:
+        half.unlink(missing_ok=True)
 
 
 def save(folder: Path, lessons: list[Lesson]) -> None:
@@ -330,36 +378,41 @@ def learn(pages: list[str], folder: Path, settings: dict[str, Any]) -> bool:
     """Read each page and keep its lessons that pass; False when a page or its call failed."""
     good = True
     for page in pages:
-        lessons = load(folder)
-        known = {each["term"].casefold() for each in lessons}
+        asked = [each["term"] for each in load(folder)]
         try:
             text = read_page(page)
             if not text.strip():
                 raise Problem(f"{page} holds no text (a page drawn by a script?)")
-            found = ask_model(
-                prompt_for(text, [each["term"] for each in lessons], settings),
-                settings["model_command"],
-            )
+            found = ask_model(prompt_for(text, asked, settings), settings["model_command"])
         except Problem as problem:
-            print(f"failed   {problem}")
+            print(f"failed   {problem}" if page in str(problem) else f"failed   {page}: {problem}")
             good = False
             continue
-        for lesson in found:
-            reason = why_not(lesson, text)
-            term = lesson.get("term") if isinstance(lesson, dict) else None
-            label = " ".join(term.split())[:60] if isinstance(term, str) else "(no term)"
-            if not label.isprintable():
-                label = "(no term)"
-            if reason:
-                print(f"refused  {label}: {reason}")
-            elif label.casefold() in known:
-                print(f"known    {label}")
-            else:
-                known.add(label.casefold())
-                lessons.append(tidy(lesson, page))
-                print(f"kept     {label}")
-        save(folder, lessons)
+        with alone(folder):
+            keep(found, text, page, folder)
     return good
+
+
+def keep(found: list[Any], text: str, page: str, folder: Path) -> None:
+    """Add the lessons that pass to the store as it is now: the model took a while, and another run
+    may have changed it."""
+    lessons = load(folder)
+    known = {each["term"].casefold() for each in lessons}
+    for lesson in found:
+        reason = why_not(lesson, text)
+        term = lesson.get("term") if isinstance(lesson, dict) else None
+        label = " ".join(term.split())[:60] if isinstance(term, str) else "(no term)"
+        if not label.isprintable():
+            label = "(no term)"
+        if reason:
+            print(f"refused  {label}: {reason}")
+        elif label.casefold() in known:
+            print(f"known    {label}")
+        else:
+            known.add(label.casefold())
+            lessons.append(tidy(lesson, page))
+            print(f"kept     {label}")
+    save(folder, lessons)
 
 
 def host_of(source: str) -> str:
@@ -407,6 +460,7 @@ def print_pdf(browser: str, page: Path, pdf: Path) -> None:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Problem(f"the browser did not print: {error}") from error
     if done.returncode != 0 or not pdf.is_file() or not pdf.stat().st_size:
+        pdf.unlink(missing_ok=True)
         raise Problem(f"the browser wrote no PDF (exit {done.returncode}): {done.stderr[-300:]}")
 
 
@@ -415,16 +469,20 @@ def make_sheet(name: str, folder: Path, settings: dict[str, Any], pdf: bool) -> 
         raise Problem("a sheet name is lowercase words and numbers joined by dashes: rust-1")
     page, printed = folder / f"{name}.html", folder / f"{name}.pdf"
     lessons = load(folder)
+    browser = shutil.which(settings["browser"]) if pdf else None
+    if browser and page.exists() and not printed.exists() and any(e["sheet"] == name for e in lessons):
+        print_pdf(browser, page.resolve(), printed.resolve())  # made before there was a browser
+        print(f"file     {printed.name}")
+        return
     if page.exists() or printed.exists() or any(each["sheet"] == name for each in lessons):
         raise Problem(f"a sheet {name} exists already: pick a new name")  # you may have written on it
     chosen = [each for each in lessons if not each["sheet"]][: settings["terms_per_sheet"]]
     if not chosen:
         raise Problem("no lesson waits for a sheet: run learn first")
-    browser = shutil.which(settings["browser"]) if pdf else None
     template = Template((HERE / "sheet.html").read_text(encoding="utf-8"))
     body = "\n".join(map(as_article, chosen))
-    write_whole(page, template.substitute(sheet=name, terms=body))
     try:
+        write_whole(page, template.substitute(sheet=name, terms=body))
         if browser:
             print_pdf(browser, page.resolve(), printed.resolve())
         for each in chosen:
@@ -434,12 +492,13 @@ def make_sheet(name: str, folder: Path, settings: dict[str, Any], pdf: bool) -> 
         page.unlink(missing_ok=True)
         printed.unlink(missing_ok=True)
         raise
-    print(f"sheet    {name}: {len(chosen)} terms, one a page")
+    print(f"sheet    {name}: {len(chosen)} terms, each starts a page")
     print(f"file     {page.name}")
     if browser:
         print(f"file     {printed.name}")
     elif pdf:
-        print(f"no PDF   {settings['browser']} is not installed: open {page.name} and print it to a PDF")
+        print(f"no PDF   {settings['browser']} is not installed: open {page.name} and print it to a PDF,")
+        print(f"         or set browser in the config and run sheet {name} again")
 
 
 def tablet(settings: dict[str, Any], *arguments: str) -> str:
@@ -537,13 +596,14 @@ def main(argv: list[str] | None = None) -> int:
             print("\n\n".join(map(as_text, waiting)) or "no lesson waits for a sheet")
             return 0
         if args.command == "sheet":
-            make_sheet(args.name, folder, settings, pdf=not args.no_pdf)
+            with alone(folder):
+                make_sheet(args.name, folder, settings, pdf=not args.no_pdf)
         elif args.command == "send":
             send(args.name, folder, settings)
         else:
             feed(folder)
         return 0
-    except Problem as problem:
+    except (Problem, OSError) as problem:
         print(f"term_lessons: {problem}", file=sys.stderr)
         return 1
 

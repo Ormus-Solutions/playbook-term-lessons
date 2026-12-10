@@ -27,7 +27,7 @@ A signal from a busy receiver that tells the sender to slow down.
   Test yourself.     What happens to a queue when there is no backpressure?
 
 $ term_lessons.py sheet demo-1 --no-pdf
-sheet    demo-1: 2 terms, one a page
+sheet    demo-1: 2 terms, each starts a page
 file     demo-1.html
 
 $ term_lessons.py feed

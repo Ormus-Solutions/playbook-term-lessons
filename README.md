@@ -58,7 +58,8 @@ run the "Done when" checks and show me their output.
 ### Do it by hand
 
 1. See it work on made-up data: `bash examples/run.sh`.
-2. Copy `examples/config.example.toml` to `~/.config/term-lessons.toml` and write your own projects in it.
+2. `mkdir -p ~/.config && cp -n examples/config.example.toml ~/.config/term-lessons.toml`, then write
+   your own projects in that file.
 3. `alias terms="python3 $PWD/src/term_lessons.py --config ~/.config/term-lessons.toml"`
 4. `terms learn https://en.wikipedia.org/wiki/Spaced_repetition`
 5. `terms show`, and read each lesson. The check proves where it came from, not that it is right.
@@ -75,7 +76,7 @@ versions: the MIT license lets you, and you do not have to ask. Each part stands
 | Change | Where |
 |---|---|
 | How it teaches: the voice, the language, the level | `src/prompt.txt`, no code |
-| The sections of a lesson | `SECTIONS` and `TEXTS` in `src/term_lessons.py`, and a line in `src/prompt.txt` |
+| The sections of a lesson | `SECTIONS` and `TEXTS` in `src/term_lessons.py`, a line in `src/prompt.txt`, and the demo in `examples/answer.json` (the comment above `SECTIONS` says how) |
 | What the check refuses | `why_not` and `on_page` in `src/term_lessons.py` |
 | How a page looks, its size, the room to write | `src/sheet.html` |
 | The model | `model_command` in the config |
@@ -94,6 +95,9 @@ branch for it. Change the smallest number of parts, add a test that fails
 without the change, and keep the quote check, or tell me plainly what it no
 longer proves. Run ./check.sh and show me a sheet made with it.
 ```
+
+`./check.sh` also reads the e-mail address of each commit, because a public repo shows it. Before you
+commit, set the noreply address that GitHub gives you: `git config user.email ADDRESS`.
 
 If your version is better, open a pull request, or publish it as a playbook of your own.
 
@@ -132,7 +136,7 @@ A signal from a busy receiver that tells the sender to slow down.
   Test yourself.     What happens to a queue when there is no backpressure?
 
 $ term_lessons.py sheet demo-1 --no-pdf
-sheet    demo-1: 2 terms, one a page
+sheet    demo-1: 2 terms, each starts a page
 file     demo-1.html
 
 $ term_lessons.py feed
