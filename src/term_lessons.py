@@ -144,8 +144,11 @@ def text_of(source: str) -> str:
     return text
 
 
-# The foot of a printed page, "[Page 7]", and the head of the next one: a sentence can run across them.
-PAGE_BREAK = re.compile(r"\s*\n[^\n]*\[Page \d+\][ \t]*(?:\s*\f[^\n]*\n[^\n]*\n)?\s*")
+# The foot of a printed page, "Name   Title   [Page 7]", and the head of the next one: a sentence can
+# run across them. The mark ends its line and stands apart: "as shown on [Page 7]" is text.
+PAGE_BREAK = re.compile(
+    r"(?<!\s)\s*\n(?:[^\n]*[ \t]{2,})?\[Page \d+\][ \t]*(?=\n|\Z)(?:\s*\f[^\n]*\n[^\n]*\n)?\s*"
+)
 
 
 def text_of_plain(source: str) -> str:
@@ -209,7 +212,7 @@ SHORT = re.compile(
     r"\.[\"')\]]*$",
     re.IGNORECASE,
 )
-ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}/|\b(?:curl|wget)\s+\S+\.[a-z]{2,}", re.IGNORECASE)
+ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}/|\b(?:curl|wget)\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*\S+\.[a-z]{2,}", re.IGNORECASE)
 
 
 def comparable(text: str) -> str:
@@ -228,12 +231,13 @@ def names(term: str, text: str) -> bool:
 
 def sentences(block: str) -> list[tuple[int, int]]:
     """Where each sentence of a comparable block starts and ends. A sentence ends at a mark and a
-    space, when no lowercase letter or digit follows and the mark is not the dot of a short form."""
+    space, when no lowercase letter, digit or dash follows and the mark is not the dot of a short form."""
     found, start = [], 0
     for gap in SENTENCE_GAP.finditer(block):
         follows = block[gap.end()]
         near = max(start, gap.start(1) - 12)  # longer than each short form
-        if not follows.islower() and not follows.isdigit() and not SHORT.search(block, near, gap.start(1)):
+        goes_on = follows.islower() or follows.isdigit() or follows == "-"
+        if not goes_on and not SHORT.search(block, near, gap.start(1)):
             found.append((start, gap.start(1)))
             start = gap.end()
     return [*found, (start, len(block))]
