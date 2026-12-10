@@ -1,0 +1,76 @@
+face "terms" {
+  page: 0
+
+  meta { owl: 10; description: "One term of your sheets, large. A tap shows what it means, a silly picture of it and a question; next gives the next term. A tap on the header opens the whole list."; version: "1.0"; license: "MIT"; category: "productivity" }
+
+  // Where the terms come from: terms.json, which `term_lessons.py feed` writes. Keep one of these two lines.
+  // 1. A file in the phone's own Linux:
+  source data = file("~/term-lessons/terms.json") json
+  // 2. A page on a computer of yours that the phone can reach (put your own address in):
+  // source data = http("https://terms.example.com/terms.json") every 30m json
+
+  let terms = data != null && data.terms != null ? data.terms : []
+  let n = len(terms)
+  state at = 0
+  state open = false
+  let k = n > 0 ? at % n : 0
+  let term = n > 0 ? terms[k] : null
+
+  Column {
+    gap: 16
+    padding: [24, 32]
+    Box {
+      onTap: screen()
+      Row {
+        gap: 8
+        align: center
+        Text { text: "terms"; style: muted; weight: 1 }
+        Text { text: n == 0 ? "" : "${k + 1} of ${n}"; style: small; color: muted; align: end; maxLines: 1 }
+      }
+    }
+    Spacer { weight: 1 }
+    if term == null {
+      Text { text: "no terms yet: run term_lessons.py feed"; style: body; color: muted; maxLines: 2 }
+    } else {
+      Box {
+        onTap: open = !open
+        Column {
+          gap: 12
+          Text { text: term.term; style: huge; maxLines: 3 }
+          if open {
+            Text { text: term.meaning; style: body; maxLines: 6 }
+            Text { text: term.picture; style: body; color: muted; maxLines: 8 }
+            Text { text: term.recall; style: body; maxLines: 4 }
+          }
+        }
+      }
+    }
+    Spacer { weight: 1 }
+    if n > 0 {
+      Box {
+        onTap: {
+          at = (k + 1) % n
+          open = false
+        }
+        Text { text: "next"; style: title; align: center; maxLines: 1; padding: [12, 0] }
+      }
+    }
+    Spacer { height: screenInset }
+  }
+
+  screen {
+    title: "terms"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [4, 8]
+      for t in terms key t.term {
+        Column {
+          gap: 2
+          Text { text: t.term; style: title; maxLines: 2 }
+          Text { text: t.meaning; style: small; color: muted; maxLines: 6 }
+        }
+      }
+    }
+  }
+}

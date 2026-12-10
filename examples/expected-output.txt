@@ -1,0 +1,35 @@
+$ term_lessons.py learn page.html
+kept     Idempotency key
+kept     Backpressure
+refused  Cache: a quote is not a whole sentence of the page
+
+$ term_lessons.py show
+IDEMPOTENCY KEY
+A unique value sent with a request so the server can recognise a repeat.
+  What it is.        The client sends a unique key with its request. The server keeps the key with its first answer, and returns that answer when the same key comes again.
+  Where you meet it. Send one with each order, so a retry after a lost connection does not order twice.
+  Where you meet it. Keep it on the server beside the first answer.
+  Like you are five. You give the baker a ticket for one cake. If you show the same ticket again, you do not get a second cake.
+  Picture it.        A doorman with a perfect memory stamps your forehead. Come back ten times in ten hats, and he still hands you the same coat.
+  The page says.     "An idempotency key is a unique value that a client sends with a request, so the server can recognise a repeat of it." (page.html)
+  Ask.               Add an idempotency key to the order request of acme-web, with a test that sends the same request twice.
+  Test yourself.     What does a server do when the same idempotency key comes a second time?
+
+BACKPRESSURE
+A signal from a busy receiver that tells the sender to slow down.
+  What it is.        A receiver that cannot keep up tells the sender to slow down. Without that signal, the queue between them grows until the memory is full.
+  Where you meet it. Limit how many jobs a queue takes before it refuses new ones.
+  Where you meet it. Slow a file reader down to the speed of the program that writes.
+  Like you are five. When your mouth is full, you hold up a hand, and the spoon waits.
+  Picture it.        A tiny traffic officer sits in a garden hose and blows a whistle each time the bucket is nearly full.
+  The page says.     "Backpressure is a signal from a busy receiver that tells the sender to slow down." (page.html)
+  Ask.               Find a queue in demo-api that has no limit, and add backpressure to it.
+  Test yourself.     What happens to a queue when there is no backpressure?
+
+$ term_lessons.py sheet demo-1 --no-pdf
+sheet    demo-1: 2 terms, one a page
+file     demo-1.html
+
+$ term_lessons.py feed
+feed     terms.json: 2 terms
+

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><title>How acme-web takes orders</title><style>p { color: black; }</style></head>
+<body>
+<h1>How acme-web takes orders</h1>
+<p>This page is made up for the demo.</p>
+<h2>Idempotency key</h2>
+<p>An idempotency key is a unique value that a client sends with a request, so the server can
+recognise a repeat of it.[1] The server keeps the key with the first answer. When the same key comes
+again, i.e. after a lost connection, it returns the kept answer and does not take a second order.</p>
+<h2>Backpressure</h2>
+<p>Backpressure is a signal from a busy receiver that tells the sender to slow down. Without it the
+queue between the two grows until the memory is full.</p>
+<h2>Cache</h2>
+<p>A cache does not hold the only copy of an order. It can be emptied at any moment.</p>
+</body>
+</html>

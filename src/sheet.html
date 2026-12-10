@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>$sheet</title>
+<style>
+  /* An e-ink tablet page, black on white. Change the size for your tablet or for paper: "A5",
+     "A4", "letter". The left margin is wider to leave room for a tablet's toolbar. Each term
+     starts a page of its own, and the rest of that page is room to write. */
+  @page {
+    size: 158mm 210mm;
+    margin: 11mm 9mm 9mm 14mm;
+    @top-right { content: "$sheet"; font: 8pt serif; }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; color: #000; }
+  body { font-family: "Noto Serif", "Liberation Serif", Georgia, serif; font-size: 10.5pt;
+    line-height: 1.3; overflow-wrap: anywhere; }
+  article + article { break-before: page; }
+  h2 { font-size: 14pt; margin-bottom: 1mm; }
+  p, ul { margin-bottom: 1.6mm; }
+  ul { padding-left: 5mm; }
+  .meaning { font-size: 11.5pt; border-bottom: 0.3mm solid #000; padding-bottom: 1.6mm; }
+  .quotes { font-size: 9pt; }
+  .picture, .ask { font-style: italic; }
+  .picture b, .ask b { font-style: normal; }
+  .own { display: flex; align-items: flex-end; height: 14mm; border-bottom: 0.3mm solid #000;
+    font-size: 8pt; }
+</style>
+</head>
+<body>
+$terms
+</body>
+</html>

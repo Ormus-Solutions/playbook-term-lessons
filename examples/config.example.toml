@@ -1,0 +1,21 @@
+# Copy this file to ~/.config/term-lessons.toml and change what you want. Every line is optional.
+
+# Where your lessons and sheets go.
+folder = "~/term-lessons"
+
+# The program that answers. It reads the prompt on stdin and prints the answer. Give it no tools.
+model_command = ["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+
+# The browser that prints the PDF: chromium, google-chrome, or a full path.
+browser = "chromium"
+
+# The reMarkable: the program that talks to its cloud, and one folder at the top of the tablet.
+tablet_command = "rmapi"
+tablet_folder = "/Terms"
+
+terms_per_page = 6    # the most terms the model picks from one web page
+terms_per_sheet = 12  # the most pages of one sheet
+
+# Your projects, one line each: "Ask" then gives you a task in one of them. This text goes to the
+# model, so write nothing here that is private or a client's.
+projects = ["acme-web: a small web shop", "demo-api: the service behind it"]
