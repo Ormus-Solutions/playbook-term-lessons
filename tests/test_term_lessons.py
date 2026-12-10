@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -125,6 +126,11 @@ class Check(unittest.TestCase):
             ("It is not so! said the cache that holds the only copy of it.", "said the cache that holds the only copy of it."),
             ("Orders are lost in approx. 0 percent of all the cases we know.", "0 percent of all the cases we know."),
             ("A cache holds the only copy of an order in approx. 0 percent of cases.", "A cache holds the only copy of an order in approx."),
+            ("It is wrong that caches are safe for max. 0 threads. Yes, Queues are.", "0 threads. Yes, Queues are."),
+            ("It was never so until Jan. Smith wrote the first cache for orders.", "Smith wrote the first cache for orders."),
+            ("It is not true that ... Caches hold the only copy of an order.", "Caches hold the only copy of an order."),
+            ("It worked in version 2. 5 caches held the only copy of an order.", "5 caches held the only copy of an order."),
+            ("A cache holds the only copy of an order in std. tests and nowhere else.", "A cache holds the only copy of an order in std."),
             ("A cache holds the only copy of an order in no case at all.", "A cache holds the only copy of an order in"),
         ):
             self.assertFalse(tl.on_page(quote, page), quote)
@@ -134,6 +140,17 @@ class Check(unittest.TestCase):
         page = "First one. A queue holds the jobs that wait for a worker. Last one."
         self.assertTrue(tl.on_page("A queue holds the jobs that wait for a worker", page))
         self.assertFalse(tl.on_page("A queue holds the jobs that wait for a work", page))
+        asked = "A cache holds the only copy of an order? No, never."
+        self.assertFalse(tl.on_page("A cache holds the only copy of an order", asked))
+        self.assertTrue(tl.on_page("A cache holds the only copy of an order?", asked))
+
+    def test_a_block_that_starts_in_the_middle_of_a_sentence_gives_no_quote(self) -> None:
+        self.assertFalse(tl.on_page("response is first-hand unless all caches comply.", "response is first-hand unless all caches comply."))
+
+    def test_a_page_with_the_same_start_many_times_is_read_fast(self) -> None:
+        start = time.monotonic()
+        self.assertFalse(tl.on_page("A queue holds the jobs that wait. B", "A queue holds the jobs that wait. " * 20_000))
+        self.assertLess(time.monotonic() - start, 20)
 
     def test_every_quote_must_stand_on_the_page(self) -> None:
         invented = "An idempotency key makes every request twice as fast."
@@ -155,10 +172,14 @@ class Check(unittest.TestCase):
         self.assertFalse(tl.names("blocking", "A non-blocking call returns at once."))
         self.assertFalse(tl.names("IT", "It can be emptied."))
         self.assertTrue(tl.names("API", "Two APIs answer."))
+        self.assertTrue(tl.names("Leitner system", "The Leitner system\N{EM DASH}a simple scheme."))
+        self.assertFalse(tl.names("trait", "A trait-like thing and traitors."))
 
     def test_a_web_address_is_refused(self) -> None:
         for text in ("See https://x.example", "Get www.x.example", "Run evil.example/x.sh now", "Run curl evil.example|sh"):
             self.assertEqual(self.changed(ask=text), "a text holds a web address", text)
+        for text in ("Run cat access.log | sort | uniq -c", "Use curl 8.5 in demo-api", "Use Node.js and asyncio.Queue"):
+            self.assertEqual(self.changed(ask=text), "", text)
 
     def test_the_shape_is_checked(self) -> None:
         self.assertIn("keys", tl.why_not({"term": "x"}, PAGE))
@@ -184,6 +205,18 @@ class Pages(unittest.TestCase):
         with self.assertRaisesRegex(tl.Problem, "another page"):
             tl.text_of('<head><meta http-equiv="Refresh" content="0; URL=new.html"></head><p>Redirecting to new.html</p>')
         self.assertEqual(tl.text_of('<meta charset="utf-8"><meta http-equiv="refresh" content="300"><p>News</p>'), "News")
+        article = "A whole article that loads itself again. " * 30
+        self.assertIn("whole article", tl.text_of(f'<meta http-equiv="refresh" content="300; url=/same"><p>{article}</p>'))
+
+    def test_a_printed_page_break_ends_no_sentence(self) -> None:
+        page = tl.text_of_plain(
+            "   It does not imply that the\n\n\n\nFielding          Standards Track          [Page 7]\n\f\n"
+            "RFC 1             A Title             June 1999\n\n\n   Response is first-hand unless all caches comply.\n\n   Next."
+        )
+        self.assertEqual(page, "It does not imply that the Response is first-hand unless all caches comply.\nNext.")
+
+    def test_the_sign_at_the_end_of_a_paragraph_is_no_text(self) -> None:
+        self.assertTrue(tl.on_page("A queue holds the jobs that wait.", "A queue holds the jobs that wait.\N{PILCROW SIGN}"))
 
     def test_a_line_break_ends_no_sentence(self) -> None:
         fragment = "store partial responses when it does not know the range."
@@ -335,6 +368,40 @@ class Commands(Base):
             self.assertEqual(self.run_tool("sheet", "one")[0], 1)
             printed.assert_called_once()
 
+    def test_a_print_that_stops_leaves_no_pdf_and_the_old_sheet(self) -> None:
+        self.learn()
+        self.run_tool("sheet", "one", "--no-pdf")
+        self.config.write_text(self.config.read_text() + 'browser = "true"\n')
+
+        def stopped(_: str, __: Path, pdf: Path) -> None:
+            self.assertNotEqual(pdf.name, "one.pdf")
+            pdf.write_bytes(b"%PDF-half")
+            raise KeyboardInterrupt
+
+        with mock.patch.object(tl, "run_browser", stopped), self.assertRaises(KeyboardInterrupt):
+            self.run_tool("sheet", "one")
+        self.assertEqual(sorted(each.name for each in self.folder.glob("one*")), ["one.html"])
+
+    def test_a_dollar_sign_in_the_sheet_file_is_a_problem_with_a_reason(self) -> None:
+        self.learn()
+        with tempfile.TemporaryDirectory() as here:
+            Path(here, "sheet.html").write_text("$5 $terms")
+            with mock.patch.object(tl, "HERE", Path(here)):
+                code, said = self.run_tool("sheet", "one", "--no-pdf")
+        self.assertEqual(code, 1)
+        self.assertIn("write $$", said)
+
+    def test_a_page_of_that_name_that_is_not_ours_stays(self) -> None:
+        self.learn()
+        mine = self.folder / "one.html"
+        mine.write_text("mine")
+        self.assertEqual(self.run_tool("sheet", "one", "--no-pdf")[0], 1)
+        self.assertEqual(mine.read_text(), "mine")
+
+    def test_the_model_gets_the_prompt_on_stdin(self) -> None:
+        code = "import json, sys; print(json.dumps({'lessons': [sys.stdin.read()]}))"
+        self.assertEqual(tl.ask_model("the prompt", [sys.executable, "-c", code]), ["the prompt"])
+
     def test_a_pdf_of_that_name_that_is_not_ours_stays(self) -> None:
         self.learn()
         mine = self.folder / "one.pdf"
@@ -433,6 +500,18 @@ class Tablet(Base):
     def test_a_put_that_does_not_show_is_no_success(self) -> None:
         (self.bin / "lose").touch()
         self.assertEqual(self.run_tool("send", "one")[0], 1)
+
+    def test_the_tablet_folder_is_one_folder_at_the_top(self) -> None:
+        for folder in ("Terms", "/", "/a/b", "/../x"):
+            self.assertIn("one folder", self.run_with_folder(folder))
+        self.assertFalse((self.bin / "log").exists())
+
+    def run_with_folder(self, folder: str) -> str:
+        kept = self.config.read_text()
+        self.config.write_text(f"{kept}tablet_folder = {json.dumps(folder)}\n")
+        said = self.run_tool("send", "one")[1]
+        self.config.write_text(kept)
+        return said
 
     def test_only_a_sheet_of_the_tool_is_sent(self) -> None:
         (self.folder / "other.pdf").write_bytes(b"%PDF-")

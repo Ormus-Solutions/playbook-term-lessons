@@ -19,6 +19,7 @@ does not prove that the lesson is right: read it with `show` before you print it
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import html
 import http.client
@@ -105,7 +106,7 @@ class PageText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.hidden: list[str] = []
-        self.moved = False  # the page only sends a browser on to another page
+        self.moved = False  # the page sends a browser on to a page
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "meta" and (dict(attrs).get("http-equiv") or "").casefold() == "refresh":
@@ -136,15 +137,21 @@ def text_of(source: str) -> str:
     parser = PageText()
     parser.feed(source)
     parser.close()
-    if parser.moved:
-        raise Problem("the page only leads to another page: open it in a browser and give that address")
     lines = (" ".join(line.split()) for line in "".join(parser.parts).split("\n"))
-    return "\n".join(line for line in lines if line)
+    text = "\n".join(line for line in lines if line)
+    if parser.moved and len(text) < 1000:  # a whole article may reload itself
+        raise Problem("the page only leads to another page: open it in a browser and give that address")
+    return text
+
+
+# The foot of a printed page, "[Page 7]", and the head of the next one: a sentence can run across them.
+PAGE_BREAK = re.compile(r"\s*\n[^\n]*\[Page \d+\][ \t]*(?:\s*\f[^\n]*\n[^\n]*\n)?\s*")
 
 
 def text_of_plain(source: str) -> str:
     """The text of a plain-text source, one paragraph a line: a line break there ends no sentence."""
-    blocks = (" ".join(block.split()) for block in re.split(r"\n\s*\n", source.replace("\r\n", "\n")))
+    source = PAGE_BREAK.sub("\n", source.replace("\r\n", "\n"))
+    blocks = (" ".join(block.split()) for block in re.split(r"\n\s*\n", source))
     return "\n".join(block for block in blocks if block)
 
 
@@ -186,8 +193,9 @@ SAME = str.maketrans({
     "\N{LEFT DOUBLE QUOTATION MARK}": '"',
     "\N{RIGHT DOUBLE QUOTATION MARK}": '"',
     "\N{EN DASH}": "-",
-    "\N{EM DASH}": "-",
+    "\N{EM DASH}": " - ",
     "\N{NO-BREAK SPACE}": " ",
+    "\N{PILCROW SIGN}": None,
     "\N{SOFT HYPHEN}": None,
     "\N{ZERO WIDTH SPACE}": None,
 })  # fmt: skip
@@ -196,11 +204,12 @@ SENTENCE_GAP = re.compile(r"[.!?][\"')\]]*( )(?=\S)")
 # A dot after one of these, or after a single letter ("i.e.", "U.S."), ends no sentence. A sentence
 # that does end so is joined with the next one: the check then asks for both, the safe side.
 SHORT = re.compile(
-    r"(?<!\w)(?:\w|vs|etc|approx|ca|cf|al|fig|no|nos|eq|sec|ch|vol|pp|ed|eds|dr|mr|mrs|ms|prof|st|jr|sr|inc|ltd|co|corp|dept|est)"
+    r"(?:\.\.|(?<!\w)(?:[^\W\d]|vs|etc|approx|max|min|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|gen|"
+    r"ca|cf|al|fig|no|nos|eq|sec|ch|vol|pp|ed|eds|dr|mr|mrs|ms|prof|st|jr|sr|inc|ltd|co|corp|dept|est))"
     r"\.[\"')\]]*$",
     re.IGNORECASE,
 )
-ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}\s*[/|]|\b(?:curl|wget)\s+\S+\.\S", re.IGNORECASE)
+ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}/|\b(?:curl|wget)\s+\S+\.[a-z]{2,}", re.IGNORECASE)
 
 
 def comparable(text: str) -> str:
@@ -219,10 +228,12 @@ def names(term: str, text: str) -> bool:
 
 def sentences(block: str) -> list[tuple[int, int]]:
     """Where each sentence of a comparable block starts and ends. A sentence ends at a mark and a
-    space, when no lowercase letter follows and the mark is not the dot of a short form."""
+    space, when no lowercase letter or digit follows and the mark is not the dot of a short form."""
     found, start = [], 0
     for gap in SENTENCE_GAP.finditer(block):
-        if not block[gap.end()].islower() and not SHORT.search(block, start, gap.start(1)):
+        follows = block[gap.end()]
+        near = max(start, gap.start(1) - 12)  # longer than each short form
+        if not follows.islower() and not follows.isdigit() and not SHORT.search(block, near, gap.start(1)):
             found.append((start, gap.start(1)))
             start = gap.end()
     return [*found, (start, len(block))]
@@ -230,19 +241,20 @@ def sentences(block: str) -> list[tuple[int, int]]:
 
 def on_page(quote: str, page: str) -> bool:
     """True when the quote is one or more whole sentences of one block of the page, word for word;
-    only the mark at its end may be missing. Whole, because a part of a sentence can drop a "not".
+    only the dot at its end may be missing. Whole, because a part of a sentence can drop a "not".
     Plain rules find the sentences, so a rare name that ends in a mark ("Yahoo! Mail") still cuts
     one: read each lesson."""
     wanted = comparable(quote)
-    if len(wanted) < SHORTEST_QUOTE:
+    if len(wanted) < SHORTEST_QUOTE or wanted[0].islower():
         return False
     for block in map(comparable, page.split("\n")):
         spans = sentences(block)
-        ends = {end for _, end in spans}
+        ends = [end for _, end in spans]
         for start, _ in spans:
             if block.startswith(wanted, start):
                 stop = start + len(wanted)
-                if any(stop <= end and not block[stop:end].strip(".!?\"')]") for end in ends):
+                end = ends[bisect.bisect_left(ends, stop)]  # the nearest one
+                if not block[stop:end].strip(".\"')]"):
                     return True
     return False
 
@@ -450,6 +462,16 @@ def as_article(lesson: Lesson) -> str:
 
 
 def print_pdf(browser: str, page: Path, pdf: Path) -> None:
+    """Print the page. The PDF gets its name only when it is whole: a stopped print leaves none."""
+    half = pdf.with_name(f"{pdf.stem}.half.pdf")  # no sheet name holds a dot
+    try:
+        run_browser(browser, page, half)
+        os.replace(half, pdf)
+    finally:
+        half.unlink(missing_ok=True)
+
+
+def run_browser(browser: str, page: Path, pdf: Path) -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         command = [
             browser, "--headless", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer",
@@ -460,7 +482,6 @@ def print_pdf(browser: str, page: Path, pdf: Path) -> None:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Problem(f"the browser did not print: {error}") from error
     if done.returncode != 0 or not pdf.is_file() or not pdf.stat().st_size:
-        pdf.unlink(missing_ok=True)
         raise Problem(f"the browser wrote no PDF (exit {done.returncode}): {done.stderr[-300:]}")
 
 
@@ -480,9 +501,12 @@ def make_sheet(name: str, folder: Path, settings: dict[str, Any], pdf: bool) -> 
     if not chosen:
         raise Problem("no lesson waits for a sheet: run learn first")
     template = Template((HERE / "sheet.html").read_text(encoding="utf-8"))
-    body = "\n".join(map(as_article, chosen))
     try:
-        write_whole(page, template.substitute(sheet=name, terms=body))
+        filled = template.substitute(sheet=name, terms="\n".join(map(as_article, chosen)))
+    except (KeyError, ValueError) as error:
+        raise Problem(f"sheet.html: write $$ for a dollar sign ({error})") from error
+    try:
+        write_whole(page, filled)
         if browser:
             print_pdf(browser, page.resolve(), printed.resolve())
         for each in chosen:
